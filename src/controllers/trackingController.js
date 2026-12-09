@@ -5,6 +5,7 @@ export async function saveTrack(req, res, next) {
         const userId = req.user.id;
         const {
             localSessionId,
+            roomId,
             startedAt,
             endedAt,
             durationSeconds,
@@ -16,10 +17,14 @@ export async function saveTrack(req, res, next) {
         } = req.body;
 
         if (!localSessionId || !startedAt || !endedAt || !Array.isArray(points) || points.length === 0) {
-            return res.status(400).json({ error: 'Missing or malformed tracking data payloads.' });
+            return res.status(400).json({
+                success: false,
+                message: 'Missing or malformed tracking data payloads.',
+                code: 'VALIDATION_ERROR',
+            });
         }
 
-        // 1. Save the basic raw points stream
+        // 1. Save the run itself (route history)
         const result = await trackingService.createRouteSession(userId, {
             localSessionId,
             startedAt,
@@ -32,21 +37,40 @@ export async function saveTrack(req, res, next) {
             splits
         });
 
-        // 2. Process spatial polygon loop configurations
-        const territory = await trackingService.processTerritory(result.routeId, userId);
+        // 2. Territory in each room (never throws), then profile stats once
+        const rooms = await trackingService.scoreRunInRooms(userId, {
+            localSessionId,
+            roomId,
+            startedAt,
+            endedAt,
+            durationSeconds: durationSeconds ??
+                Math.max(0, Math.round((new Date(endedAt) - new Date(startedAt)) / 1000)),
+            distanceMetres: distanceMetres ?? 0,
+            points,
+        });
+        const isLoop = rooms.some(r => r.isLoop);
+        const loopPoints = result.alreadySaved
+            ? 0
+            : await trackingService.creditRunStats(userId, { distanceMetres, isLoop });
 
-        const rewards = await trackingService.awardRouteRewards(result.routeId)
+        const best = rooms
+            .filter(r => !r.error && !r.alreadySaved)
+            .sort((a, b) => (b.pointsEarned ?? 0) - (a.pointsEarned ?? 0))[0];
 
-        // Return a fully unified payload matching what TerritoryResultScreen.js wants 
         return res.status(201).json({
-            message: 'Tracking and territory processed successfully',
+            success: true,
+            message: 'Tracking saved',
             routeId: result.routeId,
+            alreadySaved: result.alreadySaved,
+            loopPointsAwarded: loopPoints,
             territory: {
-                id: territory.territory_id,
-                area: territory.area_sqm,
-                xpEarned: rewards.xp_earned,
-                isValidLoop: territory.is_valid_loop
-            }
+                isLoop,
+                outcome: best?.outcome ?? null,
+                area: best?.loopAreaSqm ?? 0,
+                newAreaSqm: best?.newAreaSqm ?? 0,
+                pointsEarned: best?.pointsEarned ?? 0,
+                rooms,
+            },
         });
     } catch (error) {
         next(error);
