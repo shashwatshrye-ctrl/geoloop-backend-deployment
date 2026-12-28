@@ -57,6 +57,7 @@ Run these in the Supabase SQL editor, in this order:
 2. `sql/route_points.sql`
 3. The room-territory schema (`territories`, `tracking_sessions`, `territory_ownership_log`, `sync_room_member_scores`), from `girinath/feature`: `sql/territory_tables.sql`, `sql/tracking_sessions.sql`, `sql/territory_functions.sql`, `sql/migration_room_territories.sql`, `sql/mvp_room_scoped_migration.sql`, `sql/fix_territory_module.sql`. It's already applied on the live project, so these are for new databases only. Never rerun any of them after step 4: `mvp_room_scoped_migration.sql` and `fix_territory_module.sql` put back an older `sync_room_member_scores` that drops re-loop points from room scores. Also never rerun `mvp_room_scoped_migration.sql` on a database with data: it deletes every territory, ownership log row and tracking session without a `room_id`.
 4. `sql/migration_reloop_v1.sql`: re-loops and own-territory merging (`record_room_loop`). It's additive and runs in one transaction.
+5. `sql/migration_capture_log_fk.sql`: lets territories with capture history be deleted. Until it's applied, capturing all of someone's territory fails and scores nothing in that room.
 
 `sql/process_route_territory.sql` is obsolete. It conflicts with the room-territory schema, so don't run it.
 
