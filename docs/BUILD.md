@@ -60,6 +60,8 @@ Run these in the Supabase SQL editor, in this order:
 5. `sql/migration_capture_log_fk.sql`: lets territories with capture history be deleted. Until it's applied, capturing all of someone's territory fails and scores nothing in that room.
 6. `sql/migration_lock_otp_tables.sql`: stops the public key from reading or writing one-time codes. Run it **after** deploying the backend; older versions read those tables with the public key. Until it's applied, someone with the app's key may be able to write their own password reset code.
 
+For the live project, [GO-LIVE.md](GO-LIVE.md) covers steps 5 and 6 with one script and checks.
+
 ### Territory rules (`record_room_loop`)
 
 Each run is scored in each room it counts for. If the app sends no `roomId`, `TRACKING_ROOMLESS_MODE=all_rooms` scores it in all of your rooms.
