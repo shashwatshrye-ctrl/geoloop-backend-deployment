@@ -11,9 +11,10 @@ const OTP_RATE_LIMIT_WINDOW_MS = settings.otp.rateWindowMinutes * 60 * 1000
 const MAX_OTP_REQUESTS_PER_WINDOW = settings.otp.maxRequestsPerWindow
 const otpRequestLimits = new Map()
 
+// Password reset codes are handled only by authService, which limits guesses
+// per day; the open /otp endpoints must never accept them.
 const ALLOWED_TYPES = [
   'signup',
-  'password_reset',
   'login'
 ]
 
@@ -167,6 +168,20 @@ export const requestOtp = async (
   return true
 }
 
+// Counts one guess against a code. Returns false if another guess was counted
+// since the code was read; read it again and retry.
+export const claimOtpAttempt = async (record) => {
+  const { data, error } = await supabase
+    .from('otp_codes')
+    .update({ attempts: record.attempts + 1 })
+    .eq('id', record.id)
+    .eq('attempts', record.attempts)
+    .select('id')
+
+  if (error) throw error
+  return data.length === 1
+}
+
 export const verifyOtp = async (
   email,
   otp,
@@ -263,6 +278,10 @@ export const verifyOtp = async (
     )
   }
 
+  if (!(await claimOtpAttempt(otpRecord))) {
+    return verifyOtp(email, otp, otpType)
+  }
+
   const isValid =
     await bcrypt.compare(
       otp,
@@ -271,14 +290,6 @@ export const verifyOtp = async (
 
   //Invalid OTP
   if (!isValid) {
-
-    await supabase
-      .from('otp_codes')
-      .update({
-        attempts:
-          otpRecord.attempts + 1
-      })
-      .eq('id', otpRecord.id)
 
     throw new OtpError(
       'Invalid OTP',

@@ -58,6 +58,7 @@ Run these in the Supabase SQL editor, in this order:
 3. The room-territory schema (`territories`, `tracking_sessions`, `territory_ownership_log`, `sync_room_member_scores`), from `girinath/feature`: `sql/territory_tables.sql`, `sql/tracking_sessions.sql`, `sql/territory_functions.sql`, `sql/migration_room_territories.sql`, `sql/mvp_room_scoped_migration.sql`, `sql/fix_territory_module.sql`. It's already applied on the live project, so these are for new databases only. Never rerun any of them after step 4: `mvp_room_scoped_migration.sql` and `fix_territory_module.sql` put back an older `sync_room_member_scores` that drops re-loop points from room scores. Also never rerun `mvp_room_scoped_migration.sql` on a database with data: it deletes every territory, ownership log row and tracking session without a `room_id`.
 4. `sql/migration_reloop_v1.sql`: re-loops and own-territory merging (`record_room_loop`). It's additive and runs in one transaction.
 5. `sql/migration_capture_log_fk.sql`: lets territories with capture history be deleted. Until it's applied, capturing all of someone's territory fails and scores nothing in that room.
+6. `sql/migration_lock_otp_tables.sql`: stops the public key from reading or writing one-time codes. Run it **after** deploying the backend; older versions read those tables with the public key. Until it's applied, someone with the app's key may be able to write their own password reset code.
 
 ### Territory rules (`record_room_loop`)
 
@@ -95,6 +96,12 @@ TEST_DATABASE_URL=postgres://postgres:localtest@127.0.0.1:55432/postgres npm run
 ## Backend tunables
 
 All optional. The defaults live in `src/config/settings.js` and are listed in `.env.example`, and invalid values stop the server at startup. They cover Google sign-in rate limits, OTP length/expiry/attempts/rate limits, signup and password-reset expiry, the email timeout, the login coin bonus, room limits and code length, territory buffer and loop detection, capture thresholds, re-loop ratio and daily cap, profile loop points, run speed/duration/distance checks, and `TRACKING_ROOMLESS_MODE`. Keep `OTP_LENGTH=4`, because the app's OTP screens expect 4 digits.
+
+## Password reset limits
+
+Reset codes have 4 digits because the app's screens expect that, so guesses are limited in the database: `PASSWORD_RESET_MAX_ATTEMPTS` (5) per code and `PASSWORD_RESET_MAX_DAILY_ATTEMPTS` (10) per account in 24 hours. After that, resets for the account return 429 `RESET_LOCKED` until the older guesses are a day old. Signing in with the password still works.
+
+Tests need no network or database: `npm run test:account-safety`.
 
 ## App tunables
 

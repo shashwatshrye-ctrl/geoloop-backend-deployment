@@ -57,6 +57,8 @@ export const settings = Object.freeze({
   passwordReset: Object.freeze({
     expiryMinutes: int('PASSWORD_RESET_EXPIRY_MINUTES', 15, { min: 1, max: 120 }),
     maxAttempts: int('PASSWORD_RESET_MAX_ATTEMPTS', 5, { min: 1, max: 20 }),
+    // Guesses per account in 24 hours, across all its codes
+    maxDailyAttempts: int('PASSWORD_RESET_MAX_DAILY_ATTEMPTS', 10, { min: 1, max: 100 }),
   }),
 
   googleAuth: Object.freeze({

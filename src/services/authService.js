@@ -1,9 +1,9 @@
 import { createClient } from '@supabase/supabase-js'
-import supabase from '../config/supabase.js'
+import { createAuthClient } from '../config/supabase.js'
 import { AuthAppError, mapAuthError, mapConfigError } from '../utils/authErrors.js'
 import bcrypt from 'bcrypt'
 import { sendEmail } from './emailService.js'
-import { assertOtpRequestAllowed, generateOtp, OtpError } from './otpService.js'
+import { assertOtpRequestAllowed, claimOtpAttempt, generateOtp, OtpError } from './otpService.js'
 import { settings } from '../config/settings.js'
 import { verifyGoogleIdToken } from './googleTokenService.js'
 import { createRateLimiter } from '../utils/rateLimiter.js'
@@ -68,7 +68,7 @@ export async function signup({ email, password, username }) {
   try {
     const adminClient = getServiceRoleClient()
 
-    const { data: authData, error: authError } = await supabase.auth.signUp({
+    const { data: authData, error: authError } = await createAuthClient().auth.signUp({
       email,
       password,
       options: {
@@ -211,12 +211,8 @@ export async function loginWithGoogle({ idToken, ip }) {
   googleAccountLimiter.check(google.sub)
   googleAccountLimiter.hit(google.sub)
 
-  // Per-request client so one user's session never lands on the shared client.
-  // Supabase links the sign-in to an existing account with the same verified email.
-  const client = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  })
-  const { data, error } = await client.auth.signInWithIdToken({ provider: 'google', token: idToken })
+  // Supabase links the sign-in to an existing account with the same verified email
+  const { data, error } = await createAuthClient().auth.signInWithIdToken({ provider: 'google', token: idToken })
 
   if (error || !data?.session) {
     console.error('[google-auth] Supabase rejected the sign-in:', error?.code || error?.status || 'no session')
@@ -237,7 +233,7 @@ export async function loginWithGoogle({ idToken, ip }) {
 
 export async function login({ email, password }) {
   try {
-    const { data, error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await createAuthClient().auth.signInWithPassword({
       email,
       password,
     })
@@ -262,6 +258,35 @@ export async function logout() {
   return {
     message: 'Logout is handled on the client. Clear the local token/session.',
   }
+}
+
+const MAX_RESET_ATTEMPTS = settings.passwordReset.maxAttempts
+const MAX_DAILY_RESET_ATTEMPTS = settings.passwordReset.maxDailyAttempts
+const resetDayStart = () => new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+
+// The account's reset codes from the last 24 hours, newest first. Throws once
+// their guesses reach the daily limit: codes are only 4 digits, so without it an
+// attacker could keep requesting codes and guessing.
+async function recentResetCodes(adminClient, email) {
+  const { data, error } = await adminClient
+    .from('otp_codes')
+    .select('*')
+    .eq('email', email)
+    .eq('otp_type', 'password_reset')
+    .gt('created_at', resetDayStart())
+    .order('created_at', { ascending: false })
+
+  if (error) throw mapAuthError(error)
+
+  const guesses = data.reduce((total, row) => total + row.attempts, 0)
+  if (guesses >= MAX_DAILY_RESET_ATTEMPTS) {
+    throw new AuthAppError(
+      'Too many wrong codes for this account. Try again in 24 hours.',
+      429,
+      'RESET_LOCKED'
+    )
+  }
+  return data
 }
 
 export async function requestPasswordReset(email) {
@@ -297,16 +322,28 @@ export async function requestPasswordReset(email) {
       )
     }
 
+    await recentResetCodes(adminClient, email)
+
     const otpCode = generateOtp()
     const hashedOtp = await bcrypt.hash(otpCode, settings.otp.bcryptRounds)
     const expiresAt = new Date(Date.now() + settings.passwordReset.expiryMinutes * 60 * 1000).toISOString()
 
-    // Only the newest reset code is valid
+    // Only the newest reset code is valid. Older ones are kept for a day, so
+    // their guesses still count towards the daily limit.
+    const { error: expireErr } = await adminClient
+      .from('otp_codes')
+      .update({ expires_at: new Date().toISOString() })
+      .eq('email', email)
+      .eq('otp_type', 'password_reset')
+      .gt('expires_at', new Date().toISOString())
+    if (expireErr) throw mapAuthError(expireErr)
+
     await adminClient
       .from('otp_codes')
       .delete()
       .eq('email', email)
       .eq('otp_type', 'password_reset')
+      .lt('created_at', resetDayStart())
 
     const { error: otpErr } = await adminClient
       .from('otp_codes')
@@ -340,48 +377,38 @@ export async function requestPasswordReset(email) {
   }
 }
 
-const MAX_RESET_ATTEMPTS = settings.passwordReset.maxAttempts
-
 export async function completePasswordReset(email, otpCode, newPassword) {
   try {
     email = email.toLowerCase().trim()
     const adminClient = getServiceRoleClient()
 
-    const { data: otpRecords, error: otpErr } = await adminClient
-      .from('otp_codes')
-      .select('*')
-      .eq('email', email)
-      .eq('otp_type', 'password_reset')
-      .gt('expires_at', new Date().toISOString())
-      .order('created_at', { ascending: false })
+    // Use up an attempt before checking the code. If another guess got there
+    // first, look again, so guesses sent together can't share one attempt.
+    let latestRecord
+    do {
+      [latestRecord] = await recentResetCodes(adminClient, email)
 
-    if (otpErr || !otpRecords || otpRecords.length === 0) {
-      throw new AuthAppError(
-        'Invalid or expired reset code',
-        400,
-        'INVALID_OTP'
-      )
-    }
+      if (!latestRecord || new Date(latestRecord.expires_at) <= new Date()) {
+        throw new AuthAppError(
+          'Invalid or expired reset code',
+          400,
+          'INVALID_OTP'
+        )
+      }
 
-    const latestRecord = otpRecords[0]
-
-    if (latestRecord.attempts >= MAX_RESET_ATTEMPTS) {
-      throw new AuthAppError(
-        'Too many incorrect attempts. Request a new code.',
-        429,
-        'OTP_ATTEMPTS_EXCEEDED'
-      )
-    }
+      if (latestRecord.attempts >= MAX_RESET_ATTEMPTS) {
+        throw new AuthAppError(
+          'Too many incorrect attempts. Request a new code.',
+          429,
+          'OTP_ATTEMPTS_EXCEEDED'
+        )
+      }
+    } while (!(await claimOtpAttempt(latestRecord)))
 
     const isValid = await bcrypt.compare(String(otpCode), latestRecord.otp_code)
     if (!isValid) {
-      await adminClient
-        .from('otp_codes')
-        .update({ attempts: latestRecord.attempts + 1 })
-        .eq('id', latestRecord.id)
-
       throw new AuthAppError(
-        'Incorrect verification code',
+        'Invalid verification code',
         400,
         'INVALID_OTP'
       )
@@ -407,7 +434,8 @@ export async function completePasswordReset(email, otpCode, newPassword) {
     await adminClient
       .from('otp_codes')
       .delete()
-      .eq('id', latestRecord.id)
+      .eq('email', email)
+      .eq('otp_type', 'password_reset')
 
     return true
   } catch (error) {
@@ -418,13 +446,7 @@ export async function completePasswordReset(email, otpCode, newPassword) {
 
 export async function refreshSession(refreshToken) {
   try {
-    // Per-request client so one user's refreshed session never lands on the
-    // shared module-level client
-    const client = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY, {
-      auth: { autoRefreshToken: false, persistSession: false },
-    })
-
-    const { data, error } = await client.auth.refreshSession({ refresh_token: refreshToken })
+    const { data, error } = await createAuthClient().auth.refreshSession({ refresh_token: refreshToken })
 
     if (error) {
       throw new AuthAppError('Invalid or expired refresh token', 401, 'INVALID_REFRESH_TOKEN')

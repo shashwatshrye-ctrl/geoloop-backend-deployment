@@ -140,12 +140,13 @@ export async function passwordResetRequest(req, res) {
 
 export async function passwordResetComplete(req, res) {
   try {
-    const { email, otpCode, newPassword } = req.body || {}
+    // The app sends otp and new_password
+    const { email, otp, new_password, otpCode = otp, newPassword = new_password } = req.body || {}
 
     if (!email || !otpCode || !newPassword) {
       return res.status(400).json({
         success: false,
-        message: 'Missing required fields: email, otpCode, and newPassword',
+        message: 'Missing required fields: email, otp, and new_password',
         code: 'VALIDATION_ERROR',
       })
     }
