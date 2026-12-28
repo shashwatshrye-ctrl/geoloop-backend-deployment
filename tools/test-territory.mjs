@@ -1,4 +1,5 @@
-// Tests for sql/migration_reloop_v1.sql (record_room_loop).
+// Tests for record_room_loop (sql/migration_reloop_v1.sql) and
+// sql/migration_capture_log_fk.sql.
 //
 // Runs against a THROWAWAY local PostGIS, never Supabase:
 //   docker run -d --name geoloop-pg -e POSTGRES_PASSWORD=localtest \
@@ -7,7 +8,7 @@
 //     node tools/test-territory.mjs
 //
 // Each run recreates a scratch database, loads sql/tests/reloop_test_schema.sql
-// and the migration, then checks first loop, re-loop, re-loop past the daily
+// and the migrations, then checks first loop, re-loop, re-loop past the daily
 // cap, partial overlap and capture from another user.
 import fs from 'fs'
 import path from 'path'
@@ -31,6 +32,7 @@ const db = new pg.Client({ connectionString: url.replace(/\/[^/?]+(\?|$)/, '/geo
 await db.connect()
 await db.query(read('sql/tests/reloop_test_schema.sql'))
 await db.query(read('sql/migration_reloop_v1.sql'))
+await db.query(read('sql/migration_capture_log_fk.sql'))
 
 const one = async (sql, p) => (await db.query(sql, p)).rows[0]
 const A = '00000000-0000-0000-0000-00000000000a'
@@ -158,6 +160,29 @@ check('cap resets at midnight Asia/Kolkata: re-loop at 00:30 IST scores again',
 check('same times with UTC cutoff: still the same day, so capped',
   utc.outcome === 'reloop_capped' && utc.pointsEarned === 0,
   `outcome=${utc.outcome}`)
+
+// 9. Deleting a territory that has capture history (the log references it)
+const E = '00000000-0000-0000-0000-00000000000e'
+const F = '00000000-0000-0000-0000-00000000000f'
+await db.query(`INSERT INTO profiles (id, username) VALUES ($1,'esha'),($2,'farid')`, [E, F])
+await db.query(`INSERT INTO room_members (room_id, user_id) VALUES ($1,$2),($1,$3)`, [room, E, F])
+const attempt = (user, points) => run(user, points).catch((error) => ({ error: error.message }))
+const capturesBy = async (user) => (await one(
+  `SELECT COUNT(*)::int AS n FROM territory_ownership_log WHERE new_owner_id=$1`, [user])).n
+
+await run(E, square(40, 30, 3030))
+const r9 = await attempt(F, square(100, 0, 3000))   // completely surrounds Esha's loop
+check('capturing all of a territory deletes it and keeps the capture in the log',
+  !r9.error && r9.captures.length === 1 && (await own(E)).n === 0 && (await score(E)) === 0 && (await capturesBy(F)) === 1,
+  r9.error || `captures=${r9.captures.length} left=${(await own(E)).n} logged=${await capturesBy(F)}`)
+
+await run(E, square(100, 0, 4000))
+await run(E, square(60, 200, 4000))
+await run(F, square(50, 240, 4030))                 // takes a corner of the smaller one
+const r10 = await attempt(E, square(160, 50, 4000)) // joins both
+check('merging your territories works when one was partly captured before',
+  !r10.error && r10.outcome === 'expand' && (await own(E)).n === 1 && (await capturesBy(F)) === 2,
+  r10.error || `outcome=${r10.outcome} territories=${(await own(E)).n} logged=${await capturesBy(F)}`)
 
 await db.end()
 console.log(failures ? `\n${failures} FAILED` : '\nall passed')

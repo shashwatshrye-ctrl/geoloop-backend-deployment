@@ -52,6 +52,9 @@ CREATE INDEX idx_territories_geometry ON territories USING gist (geometry);
 
 CREATE TABLE territory_ownership_log (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  territory_id UUID, prev_owner_id UUID, new_owner_id UUID, session_id UUID,
+  territory_id UUID NOT NULL REFERENCES territories (id),
+  prev_owner_id UUID REFERENCES profiles (id),
+  new_owner_id UUID NOT NULL REFERENCES profiles (id),
+  session_id UUID REFERENCES tracking_sessions (id),
   captured_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
