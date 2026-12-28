@@ -10,11 +10,8 @@ export async function createRouteSession(userId, data) {
             local_session_id: data.localSessionId,
             started_at: data.startedAt,
             ended_at: data.endedAt,
-            // These columns are NOT NULL in route_sessions, so fall back to
-            // computed/zero values when the client omits them
-            duration_seconds: data.durationSeconds ??
-                Math.max(0, Math.round((new Date(data.endedAt) - new Date(data.startedAt)) / 1000)),
-            distance_metres: data.distanceMetres ?? 0,
+            duration_seconds: data.durationSeconds,
+            distance_metres: data.distanceMetres,
             elevation_gain_metres: data.elevationGainMetres ?? 0,
             avg_pace_seconds_per_km: data.avgPaceSecondsPerKm || null,
             splits: data.splits ? JSON.stringify(data.splits) : '[]'

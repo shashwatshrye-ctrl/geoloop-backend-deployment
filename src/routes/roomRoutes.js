@@ -14,7 +14,6 @@ router.get('/:roomId', requireAuth, requireRoomMember, roomController.getRoomDet
 router.get('/:roomId/leaderboard', requireAuth, requireRoomMember, roomController.getRoomLeaderboard)
 router.get('/:roomId/territories', requireAuth, requireRoomMember, roomController.getTerritories)
 router.get('/:roomId/territories/stats', requireAuth, requireRoomMember, roomController.getTerritoryStats)
-router.post('/:roomId/score', requireAuth, roomController.updateScore)
 router.post('/:roomId/leave', requireAuth, roomController.leaveRoom)
 
 export default router
