@@ -1,11 +1,11 @@
 import { supabaseServiceRole as supabase } from '../config/supabase.js'
 
 /**
- * Ensures the authenticated user is a member of the room referenced by
- * req.body.roomId or req.params.roomId.
+ * Ensures the authenticated user is a member of the room in the URL. Never read
+ * the room from the body: the handlers use the one in the URL.
  */
 export async function requireRoomMember(req, res, next) {
-  const roomId = req.body?.roomId || req.params?.roomId
+  const { roomId } = req.params
 
   if (!roomId) {
     return res.status(400).json({

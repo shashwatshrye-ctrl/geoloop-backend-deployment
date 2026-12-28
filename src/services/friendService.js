@@ -1,6 +1,5 @@
 import supabase from '../config/supabase.js'
 import * as passportService from './passportService.js'
-import { supabaseServiceRole } from '../config/supabase.js'
 
 const PROFILE_PUBLIC_FIELDS = 'id, username, avatar_url, xp, level'
 const PROFILE_SUMMARY_FIELDS = `${PROFILE_PUBLIC_FIELDS}, bio, created_at`
@@ -340,8 +339,7 @@ export async function getFriendProfileSummary(userId, friendId) {
       .eq('id', friendId)
       .single(),
     getFriendsCount(friendId),
-    // Friendship is checked above; service role so stats aren't hidden by RLS
-    supabaseServiceRole
+    supabase
       .from('user_stats')
       .select(FRIEND_STATS_FIELDS)
       .eq('user_id', friendId)
@@ -389,19 +387,17 @@ export async function getFriendPassport(userId, friendId) {
 }
 
 export async function removeFriendship(userId, friendId) {
+  // Plain eq filters, never a filter string built from ids: a crafted id could
+  // widen the delete to everyone's rows
+  for (const [table, from, to] of [
+    ['friends', 'user_id', 'friend_id'],
+    ['friend_requests', 'sender_id', 'receiver_id'],
+  ]) {
+    for (const [a, b] of [[userId, friendId], [friendId, userId]]) {
+      const { error } = await supabase.from(table).delete().eq(from, a).eq(to, b)
+      if (error) throw error
+    }
+  }
 
-  const { error } = await supabaseServiceRole
-    .from('friends')
-    .delete()
-    .or(`and(user_id.eq.${userId},friend_id.eq.${friendId}),and(user_id.eq.${friendId},friend_id.eq.${userId})`);
-
-  if (error) throw error;
-
-
-  await supabaseServiceRole
-    .from('friend_requests')
-    .delete()
-    .or(`and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`);
-
-  return true;
+  return true
 }

@@ -1,10 +1,20 @@
 import express from 'express';
 import * as friendController from '../controllers/friendController.js';
 import { requireAuth } from '../middleware/authMiddleware.js';
+import { isUuid } from '../utils/validators.js';
 
 const router = express.Router();
 
 router.use(requireAuth);
+
+router.param('friendId', (req, res, next, friendId) => {
+  if (isUuid(friendId)) return next();
+  return res.status(400).json({
+    success: false,
+    message: 'Invalid friend ID',
+    code: 'VALIDATION_ERROR',
+  });
+});
 
 router.post('/request', friendController.sendRequest);
 router.get('/pending', friendController.getPending);

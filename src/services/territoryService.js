@@ -1,5 +1,6 @@
 import { supabaseServiceRole as supabase } from '../config/supabase.js'
 import { AuthAppError } from '../utils/authErrors.js'
+import { isUuid } from '../utils/validators.js'
 
 // Read-only territory queries, ported from girinath/feature (src/queries/*).
 // They use the service-role client, so every query is scoped in code: to the
@@ -8,7 +9,6 @@ import { AuthAppError } from '../utils/authErrors.js'
 // GeoJSON (the raw table column comes back as WKB hex).
 
 const TERRITORY_FIELDS = 'id, owner_id, room_id, area_sqm, capture_count, created_at, geometry'
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function fail(message, code, error) {
   console.error(`[territory] ${code}:`, error?.message || error)
@@ -52,7 +52,7 @@ export async function getUserTerritoryStats(userId) {
 // room (or to its owner, for a territory with no room). Anyone else gets 404,
 // so territory ids can't be probed.
 export async function getTerritoryHistory(userId, territoryId) {
-  if (!UUID_REGEX.test(territoryId)) {
+  if (!isUuid(territoryId)) {
     throw new AuthAppError('Territory not found', 404, 'TERRITORY_NOT_FOUND')
   }
 
