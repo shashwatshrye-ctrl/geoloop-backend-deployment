@@ -59,8 +59,6 @@ Run these in the Supabase SQL editor, in this order:
 4. `sql/migration_reloop_v1.sql`: re-loops and own-territory merging (`record_room_loop`). It's additive and runs in one transaction.
 5. `sql/migration_capture_log_fk.sql`: lets territories with capture history be deleted. Until it's applied, capturing all of someone's territory fails and scores nothing in that room.
 
-`sql/process_route_territory.sql` is obsolete. It conflicts with the room-territory schema, so don't run it.
-
 ### Territory rules (`record_room_loop`)
 
 Each run is scored in each room it counts for. If the app sends no `roomId`, `TRACKING_ROOMLESS_MODE=all_rooms` scores it in all of your rooms.
