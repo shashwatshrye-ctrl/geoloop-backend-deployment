@@ -30,14 +30,6 @@ export async function getRoomLeaderboard(roomId) {
   return result.data;
 }
 
-export async function updateRoomScore(roomId, scoreIncrement) {
-  const result = await request("POST", `/rooms/${roomId}/score`, {
-    scoreIncrement,
-  });
-  if (!result.success) throw new Error(result.error);
-  return result.data;
-}
-
 export async function leaveRoom(roomId) {
   const result = await request("POST", `/rooms/${roomId}/leave`);
   if (!result.success) throw new Error(result.error);

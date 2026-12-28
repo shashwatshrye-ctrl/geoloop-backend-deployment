@@ -57,8 +57,7 @@ Run these in the Supabase SQL editor, in this order:
 2. `sql/route_points.sql`
 3. The room-territory schema (`territories`, `tracking_sessions`, `territory_ownership_log`, `sync_room_member_scores`), from `girinath/feature`: `sql/territory_tables.sql`, `sql/tracking_sessions.sql`, `sql/territory_functions.sql`, `sql/migration_room_territories.sql`, `sql/mvp_room_scoped_migration.sql`, `sql/fix_territory_module.sql`. It's already applied on the live project, so these are for new databases only. Never rerun any of them after step 4: `mvp_room_scoped_migration.sql` and `fix_territory_module.sql` put back an older `sync_room_member_scores` that drops re-loop points from room scores. Also never rerun `mvp_room_scoped_migration.sql` on a database with data: it deletes every territory, ownership log row and tracking session without a `room_id`.
 4. `sql/migration_reloop_v1.sql`: re-loops and own-territory merging (`record_room_loop`). It's additive and runs in one transaction.
-
-`sql/process_route_territory.sql` is obsolete. It conflicts with the room-territory schema, so don't run it.
+5. `sql/migration_capture_log_fk.sql`: lets territories with capture history be deleted. Until it's applied, capturing all of someone's territory fails and scores nothing in that room.
 
 ### Territory rules (`record_room_loop`)
 
@@ -73,6 +72,19 @@ Each run is scored in each room it counts for. If the app sends no `roomId`, `TR
 
 Room score = owned area (m²) + re-loop points. Territory errors never fail `/tracking/complete`.
 
+### Run checks
+
+Points and scores come only from `/tracking/complete`; no endpoint sets them directly. Each run is checked against its own route and timestamps first:
+
+| Check | Result |
+|---|---|
+| Invalid dates, coordinates, distance or duration | 400 `VALIDATION_ERROR` |
+| Longer than `TRACKING_MAX_RUN_HOURS` (24) | 422 `RUN_TOO_LONG` |
+| Average speed over `TRACKING_MAX_SPEED_KMH` (25), pauses included | 422 `RUN_TOO_FAST` |
+| Claimed distance over `TRACKING_DISTANCE_TOLERANCE` (1.25) × the route's length + 50 m | Saved, credited at that limit |
+
+Refused runs aren't saved. Tests need no network or database: `npm run test:fair-play`.
+
 Tests run against a throwaway local PostGIS, never Supabase:
 
 ```sh
@@ -82,7 +94,7 @@ TEST_DATABASE_URL=postgres://postgres:localtest@127.0.0.1:55432/postgres npm run
 
 ## Backend tunables
 
-All optional. The defaults live in `src/config/settings.js` and are listed in `.env.example`, and invalid values stop the server at startup. They cover Google sign-in rate limits, OTP length/expiry/attempts/rate limits, signup and password-reset expiry, the email timeout, the login coin bonus, room limits and code length, territory buffer and loop detection, capture thresholds, re-loop ratio and daily cap, profile loop points, and `TRACKING_ROOMLESS_MODE`. Keep `OTP_LENGTH=4`, because the app's OTP screens expect 4 digits.
+All optional. The defaults live in `src/config/settings.js` and are listed in `.env.example`, and invalid values stop the server at startup. They cover Google sign-in rate limits, OTP length/expiry/attempts/rate limits, signup and password-reset expiry, the email timeout, the login coin bonus, room limits and code length, territory buffer and loop detection, capture thresholds, re-loop ratio and daily cap, profile loop points, run speed/duration/distance checks, and `TRACKING_ROOMLESS_MODE`. Keep `OTP_LENGTH=4`, because the app's OTP screens expect 4 digits.
 
 ## App tunables
 
