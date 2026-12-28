@@ -1,9 +1,43 @@
+import { createHash } from 'crypto'
 import { supabaseServiceRole } from '../config/supabase.js'
 import { settings } from '../config/settings.js'
+import { withRetry } from '../utils/retry.js'
 
+// The same point of the same run always gets the same id, so the database
+// refuses a second copy of a route
+function pointId(sessionId, index) {
+    const hex = createHash('sha256').update(`${sessionId}:${index}`).digest('hex')
+    return hex.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
+}
+
+// A run saved earlier under the same local_session_id
+async function findSavedRun(userId, localSessionId) {
+    const { data: session, error } = await supabaseServiceRole
+        .from('route_sessions')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('local_session_id', localSessionId)
+        .maybeSingle();
+    if (error) throw error;
+    if (!session) return null;
+
+    const { count, error: countError } = await supabaseServiceRole
+        .from('route_points')
+        .select('id', { count: 'exact', head: true })
+        .eq('session_id', session.id);
+    if (countError) throw countError;
+    return { id: session.id, hasPoints: count > 0 };
+}
+
+/**
+ * Saves a run and its route. A run counts as saved once its points are in: they
+ * go in as one insert, so it's all or none. If an earlier try stopped before
+ * that, this finishes it. When the same run is sent twice at once, only one call
+ * gets alreadySaved: false, so it is credited once.
+ */
 export async function createRouteSession(userId, data) {
     // 1. Insert parent session with new metric columns passed from frontend
-    const { data: session, error: sessionError } = await supabaseServiceRole
+    const { data: created, error: sessionError } = await supabaseServiceRole
         .from('route_sessions')
         .insert([{
             user_id: userId,
@@ -19,22 +53,18 @@ export async function createRouteSession(userId, data) {
         .select()
         .single();
 
+    let session = created;
     if (sessionError) {
-        // Retry of an already-saved run (unique local_session_id): return it
-        if (sessionError.code === '23505') {
-            const { data: existing } = await supabaseServiceRole
-                .from('route_sessions')
-                .select('id')
-                .eq('user_id', userId)
-                .eq('local_session_id', data.localSessionId)
-                .maybeSingle();
-            if (existing) return { routeId: existing.id, alreadySaved: true };
-        }
-        throw sessionError;
+        // Retry of an earlier run (unique local_session_id)
+        if (sessionError.code !== '23505') throw sessionError;
+        session = await findSavedRun(userId, data.localSessionId);
+        if (!session) throw sessionError;
+        if (session.hasPoints) return { routeId: session.id, alreadySaved: true };
     }
 
     // 2. Format point streams supporting both native telemetry and simplified { lat, lng } signatures
     const bulkPoints = data.points.map((pt, idx) => ({
+        id: pointId(session.id, idx),
         session_id: session.id,
         sequence_index: pt.sequenceIndex !== undefined ? pt.sequenceIndex : idx,
         latitude: pt.latitude ?? pt.lat, // Resolves the gap with simplified paths safely
@@ -51,6 +81,8 @@ export async function createRouteSession(userId, data) {
         .from('route_points')
         .insert(bulkPoints);
 
+    // Another try of this run saved the points first
+    if (pointsError?.code === '23505') return { routeId: session.id, alreadySaved: true };
     if (pointsError) throw pointsError;
 
     return { routeId: session.id, alreadySaved: false };
@@ -113,7 +145,8 @@ export async function scoreRunInRooms(userId, run) {
     const results = []
     for (const roomId of roomIds) {
         try {
-            const { data, error } = await supabaseServiceRole.rpc('record_room_loop', {
+            // Safe to repeat: record_room_loop ignores a run it has already scored
+            const data = await withRetry(() => supabaseServiceRole.rpc('record_room_loop', {
                 p_user_id:           userId,
                 p_room_id:           roomId,
                 // One tracking_sessions row per room, so the id is room-specific
@@ -131,8 +164,7 @@ export async function scoreRunInRooms(userId, run) {
                 p_min_overlap_sqm:   t.captureMinOverlapSqm,
                 p_min_territory_sqm: t.minTerritorySqm,
                 p_cap_timezone:      t.reloopCapTimezone,
-            })
-            if (error) throw error
+            }))
             results.push({ roomId, ...(typeof data === 'string' ? JSON.parse(data) : data) })
         } catch (error) {
             console.error(`[territory] room ${roomId}:`, error.message)
@@ -150,12 +182,13 @@ export async function creditRunStats(userId, { distanceMetres, isLoop }) {
     const loopPoints = Math.round((distanceMetres || 0) * settings.loopPoints.perMetre)
         + (isLoop ? settings.loopPoints.loopBonus : 0)
     try {
-        const { error } = await supabaseServiceRole.rpc('add_tracking_stats', {
+        // A repeat could only double-count if the first try worked but its reply
+        // was lost, which is far rarer than a failed call
+        await withRetry(() => supabaseServiceRole.rpc('add_tracking_stats', {
             p_user_id:     userId,
             p_distance:    distanceMetres || 0,
             p_loop_points: loopPoints,
-        })
-        if (error) throw error
+        }))
     } catch (error) {
         console.error('[tracking] stats update failed:', error.message)
     }
