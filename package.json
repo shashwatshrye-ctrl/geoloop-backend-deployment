@@ -8,6 +8,7 @@
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "test:google-auth": "node --test --test-force-exit tools/test-google-auth.mjs",
+    "test:fair-play": "node --test --test-force-exit tools/test-fair-play.mjs",
     "test:territory": "node tools/test-territory.mjs",
     "icons": "node tools/render-icons.mjs"
   },

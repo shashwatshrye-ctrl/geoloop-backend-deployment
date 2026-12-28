@@ -1,4 +1,5 @@
 import * as trackingService from '../services/trackingService.js'
+import { checkRun } from '../utils/runChecks.js'
 
 export async function saveTrack(req, res, next) {
     try {
@@ -8,9 +9,7 @@ export async function saveTrack(req, res, next) {
             roomId,
             startedAt,
             endedAt,
-            durationSeconds,
             points,
-            distanceMetres,
             elevationGainMetres,
             avgPaceSecondsPerKm,
             splits
@@ -23,6 +22,9 @@ export async function saveTrack(req, res, next) {
                 code: 'VALIDATION_ERROR',
             });
         }
+
+        // Never trust the claimed distance and duration beyond what the route shows
+        const { distanceMetres, durationSeconds } = checkRun(req.body);
 
         // 1. Save the run itself (route history)
         const result = await trackingService.createRouteSession(userId, {
@@ -43,9 +45,8 @@ export async function saveTrack(req, res, next) {
             roomId,
             startedAt,
             endedAt,
-            durationSeconds: durationSeconds ??
-                Math.max(0, Math.round((new Date(endedAt) - new Date(startedAt)) / 1000)),
-            distanceMetres: distanceMetres ?? 0,
+            durationSeconds,
+            distanceMetres,
             points,
         });
         const isLoop = rooms.some(r => r.isLoop);

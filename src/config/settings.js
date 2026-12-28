@@ -115,6 +115,12 @@ export const settings = Object.freeze({
   }),
 
   tracking: Object.freeze({
+    // Run checks. The app drops fixes faster than 25 km/h, so a real run's
+    // average can't be higher
+    maxSpeedKmh: num('TRACKING_MAX_SPEED_KMH', 25, { min: 1 }),
+    maxRunHours: num('TRACKING_MAX_RUN_HOURS', 24, { min: 0.1 }),
+    // Credited distance is at most this multiple of the uploaded route's length
+    distanceTolerance: num('TRACKING_DISTANCE_TOLERANCE', 1.25, { min: 1 }),
     // What to do with a run that has no roomId (the app doesn't send one):
     // 'all_rooms' scores it in every room you're in; 'none' saves the run only
     roomlessMode: oneOf('TRACKING_ROOMLESS_MODE', 'all_rooms', ['all_rooms', 'none']),

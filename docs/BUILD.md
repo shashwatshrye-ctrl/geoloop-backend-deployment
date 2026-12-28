@@ -74,6 +74,19 @@ Each run is scored in each room it counts for. If the app sends no `roomId`, `TR
 
 Room score = owned area (m²) + re-loop points. Territory errors never fail `/tracking/complete`.
 
+### Run checks
+
+Points and scores come only from `/tracking/complete`; no endpoint sets them directly. Each run is checked against its own route and timestamps first:
+
+| Check | Result |
+|---|---|
+| Invalid dates, coordinates, distance or duration | 400 `VALIDATION_ERROR` |
+| Longer than `TRACKING_MAX_RUN_HOURS` (24) | 422 `RUN_TOO_LONG` |
+| Average speed over `TRACKING_MAX_SPEED_KMH` (25), pauses included | 422 `RUN_TOO_FAST` |
+| Claimed distance over `TRACKING_DISTANCE_TOLERANCE` (1.25) × the route's length + 50 m | Saved, credited at that limit |
+
+Refused runs aren't saved. Tests need no network or database: `npm run test:fair-play`.
+
 Tests run against a throwaway local PostGIS, never Supabase:
 
 ```sh
@@ -83,7 +96,7 @@ TEST_DATABASE_URL=postgres://postgres:localtest@127.0.0.1:55432/postgres npm run
 
 ## Backend tunables
 
-All optional. The defaults live in `src/config/settings.js` and are listed in `.env.example`, and invalid values stop the server at startup. They cover Google sign-in rate limits, OTP length/expiry/attempts/rate limits, signup and password-reset expiry, the email timeout, the login coin bonus, room limits and code length, territory buffer and loop detection, capture thresholds, re-loop ratio and daily cap, profile loop points, and `TRACKING_ROOMLESS_MODE`. Keep `OTP_LENGTH=4`, because the app's OTP screens expect 4 digits.
+All optional. The defaults live in `src/config/settings.js` and are listed in `.env.example`, and invalid values stop the server at startup. They cover Google sign-in rate limits, OTP length/expiry/attempts/rate limits, signup and password-reset expiry, the email timeout, the login coin bonus, room limits and code length, territory buffer and loop detection, capture thresholds, re-loop ratio and daily cap, profile loop points, run speed/duration/distance checks, and `TRACKING_ROOMLESS_MODE`. Keep `OTP_LENGTH=4`, because the app's OTP screens expect 4 digits.
 
 ## App tunables
 
